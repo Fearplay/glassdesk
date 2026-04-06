@@ -101,6 +101,24 @@ class TestInputValidator:
         result = InputValidator.validate(msg)
         assert result is not None, "Timestamps should not cause rejection (LAN clock skew tolerance)"
 
+    def test_valid_get_monitors(self):
+        msg = json.dumps({"type": "get_monitors"})
+        result = InputValidator.validate(msg)
+        assert result is not None
+        assert result["type"] == "get_monitors"
+
+    def test_valid_set_monitor(self):
+        msg = json.dumps({"type": "set_monitor", "index": 2})
+        result = InputValidator.validate(msg)
+        assert result is not None
+        assert result["index"] == 2
+
+    def test_set_monitor_invalid_index(self):
+        assert InputValidator.validate(json.dumps({"type": "set_monitor", "index": 0})) is None
+        assert InputValidator.validate(json.dumps({"type": "set_monitor", "index": -1})) is None
+        assert InputValidator.validate(json.dumps({"type": "set_monitor", "index": "abc"})) is None
+        assert InputValidator.validate(json.dumps({"type": "set_monitor"})) is None
+
     def test_all_allowed_keys_accepted(self):
         for key in list(ALLOWED_KEYS)[:20]:
             msg = json.dumps({"type": "key_press", "key": key})

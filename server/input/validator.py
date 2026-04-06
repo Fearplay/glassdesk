@@ -24,6 +24,7 @@ ALLOWED_KEYS = {
 VALID_TYPES = {
     "mouse_move", "mouse_click", "mouse_down", "mouse_up",
     "mouse_scroll", "key_press", "key_combo", "ping",
+    "get_monitors", "set_monitor",
 }
 
 VALID_BUTTONS = {"left", "right", "middle"}
@@ -83,7 +84,13 @@ class InputValidator:
         if msg_type not in VALID_TYPES:
             return None
 
-        if msg_type == "ping":
+        if msg_type in ("ping", "get_monitors"):
+            return msg
+
+        if msg_type == "set_monitor":
+            idx = msg.get("index")
+            if not isinstance(idx, int) or idx < 1:
+                return None
             return msg
 
         if msg_type in ("mouse_move", "mouse_click", "mouse_down", "mouse_up", "mouse_scroll"):

@@ -2,22 +2,21 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>LAN Remote Desktop</title>
+<title>GlassDesk</title>
 <style>
   *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
 
   :root {
-    --bg: #0f0f13;
-    --surface: #1a1a24;
+    --bg: #0a0a0f;
+    --surface: rgba(18, 18, 28, 0.92);
     --border: #2a2a3a;
     --text: #e0e0e8;
-    --text-dim: #8888a0;
+    --dim: #7878a0;
     --accent: #6c8cff;
     --danger: #ff4466;
-    --success: #44cc88;
-    --warn: #ffaa33;
+    --ok: #44cc88;
   }
 
   body {
@@ -25,741 +24,697 @@
     color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
     overflow: hidden;
-    height: 100dvh;
-    width: 100vw;
-    display: flex;
-    flex-direction: column;
+    height: 100dvh; width: 100vw;
     touch-action: none;
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
   }
 
-  #toolbar {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 10px;
-    background: var(--surface);
-    border-bottom: 1px solid var(--border);
-    z-index: 100;
-    flex-shrink: 0;
-  }
-
-  #toolbar button {
-    background: var(--border);
-    color: var(--text);
-    border: none;
-    border-radius: 6px;
-    padding: 7px 12px;
-    font-size: 13px;
-    cursor: pointer;
-    white-space: nowrap;
-    transition: background 0.15s;
-    -webkit-tap-highlight-color: transparent;
-  }
-
-  #toolbar button:active { background: var(--accent); }
-  #toolbar button.active { background: var(--accent); }
-  #toolbar .spacer { flex: 1; }
-
-  #toolbar .status {
-    font-size: 12px;
-    color: var(--text-dim);
-    padding: 0 6px;
-  }
-
-  #toolbar .status.connected { color: var(--success); }
-  #toolbar .status.error { color: var(--danger); }
-
-  #quality-group {
-    display: flex;
-    align-items: center;
-    gap: 4px;
-  }
-
-  #quality-group input[type="range"] {
-    width: 50px;
-    accent-color: var(--accent);
-  }
-
-  #quality-group span {
-    font-size: 11px;
-    color: var(--text-dim);
-    min-width: 22px;
-    text-align: center;
-  }
-
   #canvas-wrap {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
-    position: relative;
-    background: #000;
+    position: fixed; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden; background: #000;
   }
 
   #screen {
-    display: block;
-    max-width: 100%;
-    max-height: 100%;
+    display: block; max-width: 100%; max-height: 100%;
     touch-action: none;
-    -webkit-touch-callout: none;
-    transform-origin: 0 0;
-    will-change: transform;
+    transform-origin: 0 0; will-change: transform;
   }
 
+  /* Virtual cursor (trackpad mode) */
+  #vcursor {
+    position: fixed; width: 28px; height: 28px;
+    pointer-events: none; z-index: 40;
+    transform: translate(-50%, -50%);
+    display: none;
+  }
+  #vcursor.on { display: block; }
+  #vcursor::before, #vcursor::after {
+    content: ''; position: absolute;
+    background: rgba(255, 70, 70, 0.85); border-radius: 1px;
+  }
+  #vcursor::before { width: 2px; height: 100%; left: 50%; top: 0; transform: translateX(-50%); }
+  #vcursor::after  { width: 100%; height: 2px; top: 50%; left: 0; transform: translateY(-50%); }
+  #vcursor .dot {
+    position: absolute; width: 6px; height: 6px;
+    background: rgba(255, 70, 70, 0.9); border-radius: 50%;
+    left: 50%; top: 50%; transform: translate(-50%, -50%);
+  }
+
+  /* Touch tap ring */
+  #tap-ring {
+    position: fixed; width: 32px; height: 32px;
+    border: 2px solid rgba(108, 140, 255, 0.6);
+    border-radius: 50%; pointer-events: none; z-index: 45;
+    transform: translate(-50%, -50%); display: none;
+  }
+  #tap-ring.pop {
+    display: block;
+    animation: ring-pop 0.3s ease-out forwards;
+  }
+  @keyframes ring-pop {
+    0%   { transform: translate(-50%,-50%) scale(1.5); opacity: .3; }
+    100% { transform: translate(-50%,-50%) scale(1);   opacity: 1; }
+  }
+
+  /* Status pill */
+  #status-pill {
+    position: fixed; top: max(8px, env(safe-area-inset-top)); left: 10px;
+    display: flex; align-items: center; gap: 6px;
+    background: rgba(0,0,0,0.45); padding: 4px 10px 4px 8px;
+    border-radius: 14px; font-size: 11px; color: var(--dim);
+    z-index: 90; pointer-events: none; backdrop-filter: blur(6px);
+  }
+  #status-pill .led {
+    width: 7px; height: 7px; border-radius: 50%; background: var(--danger);
+    flex-shrink: 0;
+  }
+  #status-pill .led.ok { background: var(--ok); }
+
+  /* Zoom badge */
+  #zoom-badge {
+    position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%);
+    background: rgba(0,0,0,0.55); padding: 3px 12px; border-radius: 12px;
+    font-size: 11px; color: var(--dim); z-index: 90;
+    pointer-events: auto; cursor: pointer; display: none;
+    backdrop-filter: blur(6px);
+  }
+  #zoom-badge.on { display: block; }
+
+  /* FAB */
+  #fab {
+    position: fixed; top: max(6px, env(safe-area-inset-top)); right: 10px;
+    width: 42px; height: 42px; border-radius: 50%;
+    background: var(--surface); color: var(--text);
+    border: 1px solid var(--border); font-size: 18px;
+    display: flex; align-items: center; justify-content: center;
+    cursor: pointer; z-index: 110;
+    -webkit-tap-highlight-color: transparent;
+    backdrop-filter: blur(12px); transition: background .15s;
+  }
+  #fab:active, #fab.open { background: var(--accent); color: #fff; }
+
+  /* Panel backdrop + panel */
+  #panel-bg {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.35);
+    z-index: 140; display: none;
+  }
+  #panel-bg.on { display: block; }
+
+  #panel {
+    position: fixed; top: 0; right: 0; bottom: 0;
+    width: 260px; max-width: 78vw;
+    background: var(--surface); border-left: 1px solid var(--border);
+    backdrop-filter: blur(20px); z-index: 150;
+    transform: translateX(100%); transition: transform .22s ease;
+    overflow-y: auto; padding: 18px 16px;
+    display: flex; flex-direction: column; gap: 16px;
+  }
+  #panel.open { transform: translateX(0); }
+
+  .p-title { font-size: 15px; font-weight: 600; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+  .p-lbl { font-size: 10px; color: var(--dim); text-transform: uppercase; letter-spacing: .6px; margin-bottom: 4px; }
+  .p-group { display: flex; flex-direction: column; gap: 5px; }
+  .p-row { display: flex; gap: 6px; }
+
+  .p-btn {
+    flex: 1; background: var(--border); color: var(--text);
+    border: none; border-radius: 8px; padding: 10px 6px;
+    font-size: 12px; cursor: pointer; text-align: center;
+    -webkit-tap-highlight-color: transparent; transition: background .15s;
+  }
+  .p-btn:active { opacity: .8; }
+  .p-btn.on { background: var(--accent); color: #fff; }
+  .p-btn.red { background: var(--danger); color: #fff; }
+
+  .p-sel {
+    width: 100%; background: var(--border); color: var(--text);
+    border: none; border-radius: 8px; padding: 9px 10px; font-size: 12px;
+    -webkit-appearance: none; appearance: none;
+  }
+
+  .p-slider { display: flex; align-items: center; gap: 8px; }
+  .p-slider input[type="range"] { flex: 1; accent-color: var(--accent); }
+  .p-slider span { font-size: 11px; color: var(--dim); min-width: 24px; text-align: center; }
+
+  /* Overlay */
   #overlay {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    background: rgba(0,0,0,0.88);
-    z-index: 200;
-    flex-direction: column;
-    gap: 12px;
-    padding: 20px;
-    text-align: center;
+    position: fixed; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(0,0,0,0.88); z-index: 200;
+    flex-direction: column; gap: 12px; padding: 24px; text-align: center;
   }
-
   #overlay.hidden { display: none; }
-
-  #overlay .msg {
-    font-size: 18px;
-    font-weight: 600;
-  }
-
-  #overlay .sub {
-    font-size: 13px;
-    color: var(--text-dim);
-    max-width: 340px;
-    line-height: 1.5;
-  }
+  #overlay .msg { font-size: 18px; font-weight: 600; }
+  #overlay .sub { font-size: 13px; color: var(--dim); max-width: 340px; line-height: 1.5; }
 
   .spinner {
     width: 32px; height: 32px;
-    border: 3px solid var(--border);
-    border-top-color: var(--accent);
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
+    border: 3px solid var(--border); border-top-color: var(--accent);
+    border-radius: 50%; animation: spin .8s linear infinite;
   }
-
   @keyframes spin { to { transform: rotate(360deg); } }
 
   #kbd-input {
-    position: absolute;
-    left: -9999px;
-    top: -9999px;
-    opacity: 0;
-    width: 1px;
-    height: 1px;
-  }
-
-  #touch-cursor {
-    position: absolute;
-    width: 24px;
-    height: 24px;
-    border: 2px solid rgba(108, 140, 255, 0.7);
-    border-radius: 50%;
-    pointer-events: none;
-    z-index: 50;
-    display: none;
-    transform: translate(-50%, -50%);
-    transition: opacity 0.2s;
-  }
-
-  #touch-cursor.active {
-    display: block;
-    animation: cursor-tap 0.3s ease-out;
-  }
-
-  @keyframes cursor-tap {
-    0% { transform: translate(-50%, -50%) scale(1.5); opacity: 0.4; }
-    100% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+    position: fixed; left: -9999px; top: -9999px;
+    opacity: 0; width: 1px; height: 1px;
   }
 </style>
 </head>
 <body>
-  <div id="toolbar">
-    <span class="status" id="status-indicator">Connecting...</span>
-    <span class="spacer"></span>
-    <div id="quality-group">
-      <span>Q:</span>
-      <input type="range" id="quality-slider" min="10" max="100" step="5" value="50">
-      <span id="quality-val">50</span>
-    </div>
-    <button id="btn-zoom" title="Toggle zoom mode">ZM</button>
-    <button id="btn-kbd" title="Toggle keyboard">KB</button>
-    <button id="btn-fs" title="Fullscreen">FS</button>
-    <button id="btn-landscape" title="Lock landscape">LK</button>
-    <button id="btn-disconnect" title="Disconnect">DC</button>
-  </div>
 
-  <div id="canvas-wrap">
-    <canvas id="screen"></canvas>
-    <div id="touch-cursor"></div>
-    <div id="overlay">
-      <div class="spinner" id="overlay-spinner"></div>
-      <div class="msg" id="overlay-msg">Connecting...</div>
-      <div class="sub" id="overlay-sub">Establishing secure connection</div>
+<div id="canvas-wrap"><canvas id="screen"></canvas></div>
+<div id="vcursor"><div class="dot"></div></div>
+<div id="tap-ring"></div>
+
+<div id="status-pill"><div class="led" id="led"></div><span id="status-txt">Connecting</span></div>
+<div id="zoom-badge">1.0x — tap to reset</div>
+
+<button id="fab">☰</button>
+
+<div id="panel-bg"></div>
+<div id="panel">
+  <div class="p-title">GlassDesk</div>
+
+  <div class="p-group">
+    <div class="p-lbl">Input Mode</div>
+    <div class="p-row">
+      <button class="p-btn" id="btn-trackpad">Trackpad</button>
+      <button class="p-btn" id="btn-direct">Direct</button>
     </div>
   </div>
 
-  <input id="kbd-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+  <div class="p-group">
+    <div class="p-lbl">Monitor</div>
+    <select class="p-sel" id="mon-sel"><option value="1">Monitor 1</option></select>
+  </div>
+
+  <div class="p-group">
+    <div class="p-lbl">Quality</div>
+    <div class="p-slider">
+      <input type="range" id="q-slider" min="10" max="100" step="5" value="50">
+      <span id="q-val">50</span>
+    </div>
+  </div>
+
+  <div class="p-group">
+    <div class="p-lbl">Actions</div>
+    <div class="p-row">
+      <button class="p-btn" id="btn-kbd">Keyboard</button>
+      <button class="p-btn" id="btn-fs">Fullscreen</button>
+    </div>
+    <div class="p-row">
+      <button class="p-btn" id="btn-rot">Landscape</button>
+      <button class="p-btn red" id="btn-dc">Disconnect</button>
+    </div>
+  </div>
+</div>
+
+<div id="overlay">
+  <div class="spinner" id="ov-spin"></div>
+  <div class="msg" id="ov-msg">Connecting...</div>
+  <div class="sub" id="ov-sub">Establishing secure connection</div>
+</div>
+
+<input id="kbd-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
 
 <script>
-(function() {
-  "use strict";
+(function(){
+"use strict";
 
-  var canvas = document.getElementById("screen");
-  var ctx = canvas.getContext("2d");
-  var overlay = document.getElementById("overlay");
-  var overlayMsg = document.getElementById("overlay-msg");
-  var overlaySub = document.getElementById("overlay-sub");
-  var overlaySpinner = document.getElementById("overlay-spinner");
-  var statusEl = document.getElementById("status-indicator");
-  var qualitySlider = document.getElementById("quality-slider");
-  var qualityVal = document.getElementById("quality-val");
-  var kbdInput = document.getElementById("kbd-input");
-  var touchCursor = document.getElementById("touch-cursor");
+var canvas   = document.getElementById("screen");
+var ctx      = canvas.getContext("2d");
+var wrap     = document.getElementById("canvas-wrap");
+var vcursor  = document.getElementById("vcursor");
+var tapRing  = document.getElementById("tap-ring");
+var led      = document.getElementById("led");
+var stTxt    = document.getElementById("status-txt");
+var zoomBadge= document.getElementById("zoom-badge");
+var fab      = document.getElementById("fab");
+var panelBg  = document.getElementById("panel-bg");
+var panel    = document.getElementById("panel");
+var overlay  = document.getElementById("overlay");
+var ovMsg    = document.getElementById("ov-msg");
+var ovSub    = document.getElementById("ov-sub");
+var ovSpin   = document.getElementById("ov-spin");
+var qSlider  = document.getElementById("q-slider");
+var qVal     = document.getElementById("q-val");
+var monSel   = document.getElementById("mon-sel");
+var kbdIn    = document.getElementById("kbd-input");
 
-  var params = new URLSearchParams(window.location.search);
-  var token = params.get("token") || "";
+var btnTP  = document.getElementById("btn-trackpad");
+var btnDir = document.getElementById("btn-direct");
+var btnKbd = document.getElementById("btn-kbd");
+var btnFs  = document.getElementById("btn-fs");
+var btnRot = document.getElementById("btn-rot");
+var btnDc  = document.getElementById("btn-dc");
 
-  var btnZoom = document.getElementById("btn-zoom");
-  var canvasWrap = document.getElementById("canvas-wrap");
+/* ---- state ---- */
+var token = new URLSearchParams(location.search).get("token") || "";
+var ws = null, reconnects = 0, MAX_RE = 5;
+var connected = false, kicked = false, userDC = false;
+var isMobile = "ontouchstart" in window || navigator.maxTouchPoints > 0;
+var mode = isMobile ? "trackpad" : "direct";
 
-  var ws = null;
-  var reconnectAttempts = 0;
-  var MAX_RECONNECT = 5;
-  var connected = false;
-  var serverKicked = false;
-  var userDisconnected = false;
+var zScale = 1, zX = 0, zY = 0;
+var vx = 0.5, vy = 0.5;
+var pOpen = false;
+var sensitivity = 1.5;
 
-  var zoomMode = false;
-  var zoomScale = 1;
-  var zoomX = 0;
-  var zoomY = 0;
+/* ---- helpers ---- */
+function send(o){ if(ws && ws.readyState===1) ws.send(JSON.stringify(o)); }
 
-  /* ---- WebSocket ---- */
-
-  function getWSUrl() {
-    return "wss://" + window.location.host + "/ws?token=" + encodeURIComponent(token);
-  }
-
-  function connect() {
-    if (serverKicked || userDisconnected) return;
-
-    showOverlay("Connecting...", "Establishing secure connection", true);
-    try {
-      ws = new WebSocket(getWSUrl());
-    } catch(e) {
-      scheduleReconnect();
-      return;
-    }
-    ws.binaryType = "arraybuffer";
-
-    ws.onopen = function() {
-      connected = true;
-      reconnectAttempts = 0;
-      hideOverlay();
-      setStatus("Connected", "connected");
-      startPing();
-    };
-
-    ws.onclose = function(ev) {
-      connected = false;
-      stopPing();
-
-      if (ev.code === 4001) {
-        serverKicked = true;
-        setStatus("Disconnected by server", "error");
-        showOverlay("Disconnected by server", "The server has ended the session. To reconnect, ask the server operator to allow connections and scan the QR code again.", false);
-        return;
-      }
-
-      if (userDisconnected) {
-        setStatus("Disconnected", "error");
-        showOverlay("Disconnected", "You closed the connection.", false);
-        return;
-      }
-
-      setStatus("Disconnected", "error");
-      scheduleReconnect();
-    };
-
-    ws.onerror = function() {
-      connected = false;
-      stopPing();
-    };
-
-    ws.onmessage = function(ev) {
-      if (ev.data instanceof ArrayBuffer) {
-        handleFrame(ev.data);
-      }
-    };
-  }
-
-  function scheduleReconnect() {
-    if (serverKicked || userDisconnected) return;
-    if (reconnectAttempts >= MAX_RECONNECT) {
-      showOverlay("Connection lost", "Could not reconnect after " + MAX_RECONNECT + " attempts. Reload the page to try again.", false);
-      return;
-    }
-    reconnectAttempts++;
-    var delay = Math.pow(2, reconnectAttempts - 1) * 1000;
-    showOverlay("Reconnecting...", "Attempt " + reconnectAttempts + " of " + MAX_RECONNECT + " in " + (delay/1000) + "s", true);
-    setTimeout(connect, delay);
-  }
-
-  function send(obj) {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify(obj));
-    }
-  }
-
-  var pingInterval = null;
-  function startPing() {
-    stopPing();
-    pingInterval = setInterval(function() { send({type: "ping"}); }, 5000);
-  }
-  function stopPing() {
-    if (pingInterval) { clearInterval(pingInterval); pingInterval = null; }
-  }
-
-  /* ---- Frame rendering ---- */
-
-  function handleFrame(buf) {
-    var view = new DataView(buf);
-    if (view.getUint8(0) !== 0x01) return;
-    var w = view.getUint32(1, false);
-    var h = view.getUint32(5, false);
-    var jpegData = buf.slice(9);
-
-    var blob = new Blob([jpegData], {type: "image/jpeg"});
-    createImageBitmap(blob).then(function(bmp) {
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
-      }
-      ctx.drawImage(bmp, 0, 0);
-      bmp.close();
-    });
-  }
-
-  /* ---- Coordinate helpers ---- */
-
-  function relCoords(clientX, clientY) {
-    var rect = canvas.getBoundingClientRect();
-    var x = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    var y = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
-    return {x: x, y: y};
-  }
-
-  function showTouchFeedback(clientX, clientY) {
-    touchCursor.style.left = clientX + "px";
-    touchCursor.style.top = clientY + "px";
-    touchCursor.classList.remove("active");
-    void touchCursor.offsetWidth;
-    touchCursor.classList.add("active");
-    clearTimeout(touchCursor._hideTimer);
-    touchCursor._hideTimer = setTimeout(function() {
-      touchCursor.classList.remove("active");
-    }, 400);
-  }
-
-  /* ---- Mouse events (desktop browser) ---- */
-
-  canvas.addEventListener("mousemove", function(e) {
-    if (!connected) return;
-    var c = relCoords(e.clientX, e.clientY);
-    send({type: "mouse_move", x: c.x, y: c.y});
-  });
-
-  canvas.addEventListener("mousedown", function(e) {
-    e.preventDefault();
-    if (!connected) return;
-    var c = relCoords(e.clientX, e.clientY);
-    var btn = e.button === 2 ? "right" : e.button === 1 ? "middle" : "left";
-    send({type: "mouse_down", x: c.x, y: c.y, button: btn});
-  });
-
-  canvas.addEventListener("mouseup", function(e) {
-    e.preventDefault();
-    if (!connected) return;
-    var c = relCoords(e.clientX, e.clientY);
-    var btn = e.button === 2 ? "right" : e.button === 1 ? "middle" : "left";
-    send({type: "mouse_up", x: c.x, y: c.y, button: btn});
-  });
-
-  canvas.addEventListener("contextmenu", function(e) { e.preventDefault(); });
-
-  canvas.addEventListener("wheel", function(e) {
-    e.preventDefault();
-    if (!connected) return;
-    var c = relCoords(e.clientX, e.clientY);
-    var dy = Math.sign(e.deltaY) * -3;
-    var dx = Math.sign(e.deltaX) * -3;
-    send({type: "mouse_scroll", x: c.x, y: c.y, dx: dx, dy: dy});
-  }, {passive: false});
-
-  /* ---- Touch events (mobile) ---- */
-
-  var touchState = {
-    startX: 0, startY: 0,
-    lastX: 0, lastY: 0,
-    startTime: 0,
-    longPressTimer: null,
-    longPressFired: false,
-    isDragging: false,
-    lastTapTime: 0,
-    lastTapX: 0, lastTapY: 0,
-    initialDistance: 0
+function relCoords(cx, cy){
+  var r = canvas.getBoundingClientRect();
+  return {
+    x: Math.max(0, Math.min(1, (cx - r.left) / r.width)),
+    y: Math.max(0, Math.min(1, (cy - r.top)  / r.height))
   };
+}
 
-  function clearLongPress() {
-    if (touchState.longPressTimer) {
-      clearTimeout(touchState.longPressTimer);
-      touchState.longPressTimer = null;
+function updateVC(){
+  if(mode !== "trackpad"){ vcursor.classList.remove("on"); return; }
+  vcursor.classList.add("on");
+  var r = canvas.getBoundingClientRect();
+  vcursor.style.left = (r.left + vx * r.width)  + "px";
+  vcursor.style.top  = (r.top  + vy * r.height) + "px";
+}
+
+function showTap(cx, cy){
+  tapRing.style.left = cx + "px"; tapRing.style.top = cy + "px";
+  tapRing.classList.remove("pop"); void tapRing.offsetWidth;
+  tapRing.classList.add("pop");
+  clearTimeout(tapRing._t);
+  tapRing._t = setTimeout(function(){ tapRing.classList.remove("pop"); }, 350);
+}
+
+function setStatus(txt, ok){
+  stTxt.textContent = txt;
+  led.classList.toggle("ok", !!ok);
+}
+
+function showOV(m, s, spin){
+  ovMsg.textContent = m; ovSub.textContent = s || "";
+  ovSpin.style.display = spin ? "block" : "none";
+  overlay.classList.remove("hidden");
+}
+function hideOV(){ overlay.classList.add("hidden"); }
+
+/* ---- zoom ---- */
+function applyZoom(){
+  var wr = wrap.getBoundingClientRect();
+  var bw = canvas.clientWidth  || wr.width;
+  var bh = canvas.clientHeight || wr.height;
+  var sw = bw * zScale, sh = bh * zScale;
+  var fx = (wr.width  - bw) / 2;
+  var fy = (wr.height - bh) / 2;
+
+  if(sw <= wr.width)  zX = 0;
+  else zX = Math.max(wr.width - sw - fx, Math.min(-fx, zX));
+
+  if(sh <= wr.height) zY = 0;
+  else zY = Math.max(wr.height - sh - fy, Math.min(-fy, zY));
+
+  canvas.style.transform = "translate("+zX+"px,"+zY+"px) scale("+zScale+")";
+  var show = zScale > 1.05;
+  zoomBadge.classList.toggle("on", show);
+  if(show) zoomBadge.textContent = zScale.toFixed(1) + "x — tap to reset";
+  updateVC();
+}
+function resetZoom(){ zScale = 1; zX = 0; zY = 0; applyZoom(); }
+
+/* ---- websocket ---- */
+function wsUrl(){ return "wss://"+location.host+"/ws?token="+encodeURIComponent(token); }
+
+function connectWS(){
+  if(kicked || userDC) return;
+  showOV("Connecting...", "Establishing secure connection", true);
+  try{ ws = new WebSocket(wsUrl()); } catch(e){ scheduleRe(); return; }
+  ws.binaryType = "arraybuffer";
+
+  ws.onopen = function(){
+    connected = true; reconnects = 0;
+    hideOV(); setStatus("Connected", true); startPing();
+    send({type: "get_monitors"});
+  };
+  ws.onclose = function(ev){
+    connected = false; stopPing();
+    if(ev.code === 4001){ kicked = true; setStatus("Kicked",""); showOV("Disconnected by server","The server ended the session.",false); return; }
+    if(userDC){ setStatus("Disconnected",""); showOV("Disconnected","You closed the connection.",false); return; }
+    setStatus("Disconnected",""); scheduleRe();
+  };
+  ws.onerror = function(){ connected = false; stopPing(); };
+  ws.onmessage = function(ev){
+    if(ev.data instanceof ArrayBuffer) handleFrame(ev.data);
+    else { try{ handleJSON(JSON.parse(ev.data)); }catch(e){} }
+  };
+}
+
+function scheduleRe(){
+  if(kicked||userDC) return;
+  if(reconnects >= MAX_RE){ showOV("Connection lost","Could not reconnect. Reload page.",false); return; }
+  reconnects++;
+  var d = Math.pow(2, reconnects-1)*1000;
+  showOV("Reconnecting...","Attempt "+reconnects+"/"+MAX_RE,true);
+  setTimeout(connectWS, d);
+}
+
+var pingIv = null;
+function startPing(){ stopPing(); pingIv = setInterval(function(){ send({type:"ping"}); }, 5000); }
+function stopPing(){ if(pingIv){ clearInterval(pingIv); pingIv=null; } }
+
+/* ---- frame ---- */
+function handleFrame(buf){
+  var v = new DataView(buf);
+  if(v.getUint8(0)!==0x01) return;
+  var w = v.getUint32(1,false), h = v.getUint32(5,false);
+  var blob = new Blob([buf.slice(9)], {type:"image/jpeg"});
+  createImageBitmap(blob).then(function(bmp){
+    if(canvas.width!==w||canvas.height!==h){ canvas.width=w; canvas.height=h; }
+    ctx.drawImage(bmp,0,0); bmp.close();
+    updateVC();
+  });
+}
+
+function handleJSON(msg){
+  if(msg.type==="monitors") populateMons(msg.list, msg.active);
+  else if(msg.type==="monitor_changed"){
+    for(var i=0;i<monSel.options.length;i++){
+      if(parseInt(monSel.options[i].value)===msg.index){ monSel.selectedIndex=i; break; }
     }
   }
+}
 
-  /* ---- Zoom helpers ---- */
+function populateMons(list, active){
+  monSel.innerHTML = "";
+  for(var i=0;i<list.length;i++){
+    var o = document.createElement("option");
+    o.value = list[i].index;
+    o.textContent = "Monitor "+list[i].index+" ("+list[i].width+"×"+list[i].height+")";
+    if(list[i].index===active) o.selected = true;
+    monSel.appendChild(o);
+  }
+}
 
-  function applyZoom() {
-    canvas.style.transform = "translate(" + zoomX + "px," + zoomY + "px) scale(" + zoomScale + ")";
+/* ---- desktop mouse ---- */
+canvas.addEventListener("mousemove", function(e){
+  if(!connected) return;
+  var c = relCoords(e.clientX, e.clientY);
+  send({type:"mouse_move", x:c.x, y:c.y});
+});
+canvas.addEventListener("mousedown", function(e){
+  e.preventDefault(); if(!connected) return;
+  var c = relCoords(e.clientX, e.clientY);
+  var b = e.button===2?"right":e.button===1?"middle":"left";
+  send({type:"mouse_down", x:c.x, y:c.y, button:b});
+});
+canvas.addEventListener("mouseup", function(e){
+  e.preventDefault(); if(!connected) return;
+  var c = relCoords(e.clientX, e.clientY);
+  var b = e.button===2?"right":e.button===1?"middle":"left";
+  send({type:"mouse_up", x:c.x, y:c.y, button:b});
+});
+canvas.addEventListener("contextmenu", function(e){ e.preventDefault(); });
+canvas.addEventListener("wheel", function(e){
+  e.preventDefault(); if(!connected) return;
+  var c = relCoords(e.clientX, e.clientY);
+  send({type:"mouse_scroll", x:c.x, y:c.y, dx:Math.sign(e.deltaX)*-3, dy:Math.sign(e.deltaY)*-3});
+}, {passive:false});
+
+/* ---- touch state ---- */
+var T = {
+  sx:0, sy:0, lx:0, ly:0,
+  t0:0, moved:false, dragging:false,
+  longTimer:null, longFired:false,
+  lastTapTime:0,
+  pinchDist:0, pinchScale:1,
+  panSX:0, panSY:0, panBX:0, panBY:0,
+  multiTouch:false
+};
+
+function clearLP(){ if(T.longTimer){ clearTimeout(T.longTimer); T.longTimer=null; } }
+
+/* ---- touch start ---- */
+canvas.addEventListener("touchstart", function(e){
+  e.preventDefault(); if(!connected) return;
+  var tt = e.touches;
+
+  if(tt.length === 2){
+    clearLP();
+    T.multiTouch = true;
+    if(T.dragging){
+      send({type:"mouse_up", x:vx, y:vy, button:"left"});
+      T.dragging = false;
+    }
+    var dx = tt[1].clientX - tt[0].clientX, dy = tt[1].clientY - tt[0].clientY;
+    T.pinchDist = Math.sqrt(dx*dx+dy*dy);
+    T.pinchScale = zScale;
+    T.panSX = (tt[0].clientX+tt[1].clientX)/2;
+    T.panSY = (tt[0].clientY+tt[1].clientY)/2;
+    T.panBX = zX; T.panBY = zY;
+    return;
   }
 
-  function resetZoom() {
-    zoomScale = 1; zoomX = 0; zoomY = 0;
-    applyZoom();
-  }
+  if(tt.length !== 1) return;
+  var t = tt[0];
+  T.sx = t.clientX; T.sy = t.clientY;
+  T.lx = t.clientX; T.ly = t.clientY;
+  T.t0 = Date.now(); T.moved = false; T.longFired = false;
 
-  var zoomPinchDist = 0;
-  var zoomPinchScale = 1;
-  var zoomPanStartX = 0;
-  var zoomPanStartY = 0;
-  var zoomPanBaseX = 0;
-  var zoomPanBaseY = 0;
+  var tapFollow = (Date.now() - T.lastTapTime < 300);
+  T._tapFollow = tapFollow;
 
-  /* ---- Touch start ---- */
-
-  canvas.addEventListener("touchstart", function(e) {
-    e.preventDefault();
-    if (!connected) return;
-    var touches = e.touches;
-
-    if (zoomMode) {
-      if (touches.length === 2) {
-        var dx = touches[1].clientX - touches[0].clientX;
-        var dy = touches[1].clientY - touches[0].clientY;
-        zoomPinchDist = Math.sqrt(dx*dx + dy*dy);
-        zoomPinchScale = zoomScale;
-      } else if (touches.length === 1) {
-        zoomPanStartX = touches[0].clientX;
-        zoomPanStartY = touches[0].clientY;
-        zoomPanBaseX = zoomX;
-        zoomPanBaseY = zoomY;
-        touchState.startTime = Date.now();
-      }
-      return;
-    }
-
-    if (touches.length === 3) {
-      clearLongPress();
-      var c = relCoords(touches[1].clientX, touches[1].clientY);
-      send({type: "mouse_move", x: c.x, y: c.y});
-      send({type: "mouse_click", x: c.x, y: c.y, button: "middle"});
-      return;
-    }
-
-    if (touches.length === 2) {
-      clearLongPress();
-      var tdx = touches[1].clientX - touches[0].clientX;
-      var tdy = touches[1].clientY - touches[0].clientY;
-      touchState.initialDistance = Math.sqrt(tdx*tdx + tdy*tdy);
-      return;
-    }
-
-    var t = touches[0];
-    touchState.startX = t.clientX;
-    touchState.startY = t.clientY;
-    touchState.lastX = t.clientX;
-    touchState.lastY = t.clientY;
-    touchState.startTime = Date.now();
-    touchState.isDragging = false;
-    touchState.longPressFired = false;
-
-    var lpc = relCoords(t.clientX, t.clientY);
-    touchState.longPressTimer = setTimeout(function() {
-      touchState.longPressFired = true;
-      send({type: "mouse_move", x: lpc.x, y: lpc.y});
-      send({type: "mouse_click", x: lpc.x, y: lpc.y, button: "right"});
-      showTouchFeedback(t.clientX, t.clientY);
-      touchState.longPressTimer = null;
+  if(mode === "trackpad"){
+    T.longTimer = setTimeout(function(){
+      T.longFired = true; T.longTimer = null;
+      send({type:"mouse_click", x:vx, y:vy, button:"right"});
+      showTap(t.clientX, t.clientY);
     }, 500);
-  }, {passive: false});
-
-  /* ---- Touch move ---- */
-
-  canvas.addEventListener("touchmove", function(e) {
-    e.preventDefault();
-    if (!connected) return;
-    var touches = e.touches;
-
-    if (zoomMode) {
-      if (touches.length === 2) {
-        var dx = touches[1].clientX - touches[0].clientX;
-        var dy = touches[1].clientY - touches[0].clientY;
-        var dist = Math.sqrt(dx*dx + dy*dy);
-        if (zoomPinchDist > 0) {
-          zoomScale = Math.max(1, Math.min(8, zoomPinchScale * (dist / zoomPinchDist)));
-          applyZoom();
-        }
-      } else if (touches.length === 1 && zoomScale > 1) {
-        zoomX = zoomPanBaseX + (touches[0].clientX - zoomPanStartX);
-        zoomY = zoomPanBaseY + (touches[0].clientY - zoomPanStartY);
-        applyZoom();
-      }
-      return;
-    }
-
-    if (touches.length === 2) {
-      clearLongPress();
-      var tdx = touches[1].clientX - touches[0].clientX;
-      var tdy = touches[1].clientY - touches[0].clientY;
-      var dist2 = Math.sqrt(tdx*tdx + tdy*tdy);
-      var delta = dist2 - touchState.initialDistance;
-      if (Math.abs(delta) > 10) {
-        var midX = (touches[0].clientX + touches[1].clientX) / 2;
-        var midY = (touches[0].clientY + touches[1].clientY) / 2;
-        var sc = relCoords(midX, midY);
-        var scrollAmt = delta > 0 ? 3 : -3;
-        send({type: "mouse_scroll", x: sc.x, y: sc.y, dx: 0, dy: scrollAmt});
-        touchState.initialDistance = dist2;
-      }
-      return;
-    }
-
-    if (touches.length !== 1) return;
-
-    var t = touches[0];
-    touchState.lastX = t.clientX;
-    touchState.lastY = t.clientY;
-
-    var moveThreshold = 8;
-    var moved = Math.abs(t.clientX - touchState.startX) + Math.abs(t.clientY - touchState.startY);
-
-    if (moved > moveThreshold) {
-      clearLongPress();
-      var c = relCoords(t.clientX, t.clientY);
-
-      if (!touchState.isDragging) {
-        touchState.isDragging = true;
-        send({type: "mouse_move", x: c.x, y: c.y});
-        send({type: "mouse_down", x: c.x, y: c.y, button: "left"});
-      } else {
-        send({type: "mouse_move", x: c.x, y: c.y});
-      }
-    }
-  }, {passive: false});
-
-  /* ---- Touch end ---- */
-
-  canvas.addEventListener("touchend", function(e) {
-    e.preventDefault();
-    if (!connected) return;
-
-    if (zoomMode) {
-      if (e.touches.length === 0) {
-        var elapsed = Date.now() - touchState.startTime;
-        if (elapsed < 300) {
-          var tapDist = Math.abs(e.changedTouches[0].clientX - zoomPanStartX) +
-                        Math.abs(e.changedTouches[0].clientY - zoomPanStartY);
-          if (tapDist < 20 && touchState.lastTapTime && Date.now() - touchState.lastTapTime < 300) {
-            resetZoom();
-            touchState.lastTapTime = 0;
-            return;
-          }
-          touchState.lastTapTime = Date.now();
-        }
-      }
-      return;
-    }
-
-    clearLongPress();
-
-    if (touchState.isDragging) {
-      var dc = relCoords(touchState.lastX, touchState.lastY);
-      send({type: "mouse_move", x: dc.x, y: dc.y});
-      send({type: "mouse_up", x: dc.x, y: dc.y, button: "left"});
-      touchState.isDragging = false;
-      return;
-    }
-
-    if (touchState.longPressFired) {
-      touchState.longPressFired = false;
-      return;
-    }
-
-    var elapsed2 = Date.now() - touchState.startTime;
-    if (elapsed2 < 400 && e.touches.length === 0 && e.changedTouches.length > 0) {
-      var t = e.changedTouches[0];
-      var c = relCoords(t.clientX, t.clientY);
-      var now = Date.now();
-
-      showTouchFeedback(t.clientX, t.clientY);
-
-      var tapDist2 = Math.abs(t.clientX - touchState.lastTapX) + Math.abs(t.clientY - touchState.lastTapY);
-      if (now - touchState.lastTapTime < 300 && tapDist2 < 40) {
-        send({type: "mouse_move", x: c.x, y: c.y});
-        send({type: "mouse_click", x: c.x, y: c.y, button: "left"});
-        send({type: "mouse_click", x: c.x, y: c.y, button: "left"});
-        touchState.lastTapTime = 0;
-      } else {
-        send({type: "mouse_move", x: c.x, y: c.y});
-        send({type: "mouse_click", x: c.x, y: c.y, button: "left"});
-        touchState.lastTapTime = now;
-        touchState.lastTapX = t.clientX;
-        touchState.lastTapY = t.clientY;
-      }
-    }
-  }, {passive: false});
-
-  canvas.addEventListener("touchcancel", function(e) {
-    if (zoomMode) return;
-    clearLongPress();
-    if (touchState.isDragging) {
-      var c = relCoords(touchState.lastX, touchState.lastY);
-      send({type: "mouse_up", x: c.x, y: c.y, button: "left"});
-      touchState.isDragging = false;
-    }
-  }, {passive: false});
-
-  /* ---- Keyboard ---- */
-
-  var KEY_MAP = {
-    "Enter": "enter", "Tab": "tab", "Backspace": "backspace",
-    "Delete": "delete", "Escape": "escape",
-    "ArrowUp": "up", "ArrowDown": "down", "ArrowLeft": "left", "ArrowRight": "right",
-    "Home": "home", "End": "end", "PageUp": "pageup", "PageDown": "pagedown",
-    " ": "space", "Insert": "insert", "PrintScreen": "printscreen",
-    "Control": "ctrl", "Alt": "alt", "Shift": "shift", "Meta": "meta",
-  };
-
-  for (var i = 1; i <= 12; i++) KEY_MAP["F" + i] = "f" + i;
-
-  function mapKey(e) {
-    if (KEY_MAP[e.key]) return KEY_MAP[e.key];
-    if (e.key.length === 1) return e.key;
-    return null;
+  } else {
+    var lpc = relCoords(t.clientX, t.clientY);
+    T.longTimer = setTimeout(function(){
+      T.longFired = true; T.longTimer = null;
+      send({type:"mouse_move", x:lpc.x, y:lpc.y});
+      send({type:"mouse_click", x:lpc.x, y:lpc.y, button:"right"});
+      showTap(t.clientX, t.clientY);
+    }, 500);
   }
+}, {passive:false});
 
-  document.addEventListener("keydown", function(e) {
-    if (!connected) return;
-    if (e.target === kbdInput && e.key !== "Backspace" && e.key !== "Enter") return;
-    e.preventDefault();
+/* ---- touch move ---- */
+canvas.addEventListener("touchmove", function(e){
+  e.preventDefault(); if(!connected) return;
+  var tt = e.touches;
 
-    var modifiers = [];
-    if (e.ctrlKey) modifiers.push("ctrl");
-    if (e.altKey) modifiers.push("alt");
-    if (e.shiftKey) modifiers.push("shift");
-    if (e.metaKey) modifiers.push("meta");
+  if(tt.length === 2){
+    T.multiTouch = true; clearLP();
+    var dx = tt[1].clientX-tt[0].clientX, dy = tt[1].clientY-tt[0].clientY;
+    var dist = Math.sqrt(dx*dx+dy*dy);
+    var mx = (tt[0].clientX+tt[1].clientX)/2;
+    var my = (tt[0].clientY+tt[1].clientY)/2;
 
-    var key = mapKey(e);
-    if (!key) return;
-    if (["ctrl","alt","shift","meta"].indexOf(key) >= 0) return;
+    var distDelta = Math.abs(dist - T.pinchDist);
 
-    if (modifiers.length > 0) {
-      send({type: "key_combo", keys: modifiers.concat([key])});
+    if(distDelta > 15 || zScale > 1.05){
+      if(T.pinchDist > 0) zScale = Math.max(1, Math.min(8, T.pinchScale * (dist / T.pinchDist)));
+      zX = T.panBX + (mx - T.panSX);
+      zY = T.panBY + (my - T.panSY);
+      applyZoom();
     } else {
-      send({type: "key_press", key: key});
-    }
-  });
-
-  kbdInput.addEventListener("input", function() {
-    if (!connected) return;
-    var val = kbdInput.value;
-    if (val.length > 0) {
-      for (var ci = 0; ci < val.length; ci++) {
-        send({type: "key_press", key: val[ci]});
+      var scrollDy = my - T.panSY;
+      if(Math.abs(scrollDy) > 12){
+        var sc = mode==="trackpad" ? {x:vx, y:vy} : relCoords(mx, my);
+        send({type:"mouse_scroll", x:sc.x, y:sc.y, dx:0, dy: scrollDy > 0 ? 3 : -3});
+        T.panSY = my;
       }
     }
-    kbdInput.value = "";
-  });
+    return;
+  }
 
-  kbdInput.addEventListener("keydown", function(e) {
-    if (!connected) return;
-    if (e.key === "Backspace") {
-      e.preventDefault();
-      send({type: "key_press", key: "backspace"});
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      send({type: "key_press", key: "enter"});
-    }
-  });
+  if(tt.length !== 1 || T.multiTouch) return;
+  var t = tt[0];
+  var totalMove = Math.abs(t.clientX-T.sx) + Math.abs(t.clientY-T.sy);
 
-  /* ---- Toolbar actions ---- */
+  if(totalMove > 6){
+    if(!T.moved){ T.moved = true; clearLP(); }
 
-  btnZoom.addEventListener("click", function() {
-    zoomMode = !zoomMode;
-    btnZoom.classList.toggle("active", zoomMode);
-    if (!zoomMode) resetZoom();
-  });
+    if(mode === "trackpad"){
+      var ddx = (t.clientX - T.lx) / window.innerWidth  * sensitivity;
+      var ddy = (t.clientY - T.ly) / window.innerHeight * sensitivity;
+      vx = Math.max(0, Math.min(1, vx + ddx));
+      vy = Math.max(0, Math.min(1, vy + ddy));
+      send({type:"mouse_move", x:vx, y:vy});
+      updateVC();
 
-  document.getElementById("btn-kbd").addEventListener("click", function(e) {
-    e.stopPropagation();
-    kbdInput.focus();
-    kbdInput.click();
-  });
-
-  document.getElementById("btn-fs").addEventListener("click", function() {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch(function(){});
+      if(T._tapFollow && !T.dragging){
+        T.dragging = true;
+        send({type:"mouse_down", x:vx, y:vy, button:"left"});
+      }
     } else {
-      document.exitFullscreen().catch(function(){});
+      var c = relCoords(t.clientX, t.clientY);
+      if(!T.dragging){
+        T.dragging = true;
+        send({type:"mouse_move", x:c.x, y:c.y});
+        send({type:"mouse_down", x:c.x, y:c.y, button:"left"});
+      } else {
+        send({type:"mouse_move", x:c.x, y:c.y});
+      }
     }
-  });
+  }
+  T.lx = t.clientX; T.ly = t.clientY;
+}, {passive:false});
 
-  document.getElementById("btn-landscape").addEventListener("click", function() {
-    if (screen.orientation && screen.orientation.lock) {
-      screen.orientation.lock("landscape").catch(function(){});
+/* ---- touch end ---- */
+canvas.addEventListener("touchend", function(e){
+  e.preventDefault(); if(!connected) return;
+
+  if(T.multiTouch){
+    if(e.touches.length < 2) T.multiTouch = false;
+    return;
+  }
+
+  clearLP();
+
+  if(T.dragging){
+    if(mode==="trackpad") send({type:"mouse_up", x:vx, y:vy, button:"left"});
+    else {
+      var dc = relCoords(T.lx, T.ly);
+      send({type:"mouse_move", x:dc.x, y:dc.y});
+      send({type:"mouse_up", x:dc.x, y:dc.y, button:"left"});
     }
-  });
-
-  document.getElementById("btn-disconnect").addEventListener("click", function() {
-    userDisconnected = true;
-    if (ws) ws.close();
-    showOverlay("Disconnected", "You closed the connection. Reload the page to reconnect.", false);
-  });
-
-  qualitySlider.addEventListener("input", function() {
-    qualityVal.textContent = qualitySlider.value;
-  });
-
-  /* ---- Overlay helpers ---- */
-
-  function showOverlay(msg, sub, showSpinner) {
-    overlayMsg.textContent = msg;
-    overlaySub.textContent = sub || "";
-    overlaySpinner.style.display = showSpinner ? "block" : "none";
-    overlay.classList.remove("hidden");
+    T.dragging = false;
+    T.lastTapTime = 0;
+    return;
   }
 
-  function hideOverlay() {
-    overlay.classList.add("hidden");
+  if(T.longFired){ T.longFired = false; T.lastTapTime = 0; return; }
+
+  var elapsed = Date.now() - T.t0;
+  if(elapsed < 350 && !T.moved && e.changedTouches.length > 0){
+    var ct = e.changedTouches[0];
+
+    if(mode==="trackpad"){
+      showTap(vcursor.offsetLeft + 14, vcursor.offsetTop + 14);
+      if(T._tapFollow){
+        send({type:"mouse_click", x:vx, y:vy, button:"left"});
+        send({type:"mouse_click", x:vx, y:vy, button:"left"});
+        T.lastTapTime = 0;
+      } else {
+        send({type:"mouse_click", x:vx, y:vy, button:"left"});
+        T.lastTapTime = Date.now();
+      }
+    } else {
+      var c = relCoords(ct.clientX, ct.clientY);
+      showTap(ct.clientX, ct.clientY);
+      if(T._tapFollow){
+        send({type:"mouse_move", x:c.x, y:c.y});
+        send({type:"mouse_click", x:c.x, y:c.y, button:"left"});
+        send({type:"mouse_click", x:c.x, y:c.y, button:"left"});
+        T.lastTapTime = 0;
+      } else {
+        send({type:"mouse_move", x:c.x, y:c.y});
+        send({type:"mouse_click", x:c.x, y:c.y, button:"left"});
+        T.lastTapTime = Date.now();
+      }
+    }
   }
+}, {passive:false});
 
-  function setStatus(text, cls) {
-    statusEl.textContent = text;
-    statusEl.className = "status " + (cls || "");
+canvas.addEventListener("touchcancel", function(){
+  T.multiTouch = false; clearLP();
+  if(T.dragging){
+    if(mode==="trackpad") send({type:"mouse_up", x:vx, y:vy, button:"left"});
+    else { var c=relCoords(T.lx,T.ly); send({type:"mouse_up",x:c.x,y:c.y,button:"left"}); }
+    T.dragging = false;
   }
+}, {passive:false});
 
-  /* ---- Init ---- */
+/* ---- keyboard ---- */
+var KMAP = {
+  "Enter":"enter","Tab":"tab","Backspace":"backspace","Delete":"delete","Escape":"escape",
+  "ArrowUp":"up","ArrowDown":"down","ArrowLeft":"left","ArrowRight":"right",
+  "Home":"home","End":"end","PageUp":"pageup","PageDown":"pagedown",
+  " ":"space","Insert":"insert","PrintScreen":"printscreen",
+  "Control":"ctrl","Alt":"alt","Shift":"shift","Meta":"meta"
+};
+for(var fi=1;fi<=12;fi++) KMAP["F"+fi]="f"+fi;
 
-  connect();
+function mapK(e){ return KMAP[e.key] || (e.key.length===1 ? e.key : null); }
+
+document.addEventListener("keydown", function(e){
+  if(!connected) return;
+  if(e.target===kbdIn && e.key!=="Backspace" && e.key!=="Enter") return;
+  e.preventDefault();
+  var mods = [];
+  if(e.ctrlKey)mods.push("ctrl"); if(e.altKey)mods.push("alt");
+  if(e.shiftKey)mods.push("shift"); if(e.metaKey)mods.push("meta");
+  var k = mapK(e); if(!k) return;
+  if(["ctrl","alt","shift","meta"].indexOf(k)>=0) return;
+  if(mods.length) send({type:"key_combo", keys:mods.concat([k])});
+  else send({type:"key_press", key:k});
+});
+
+kbdIn.addEventListener("input", function(){
+  if(!connected) return;
+  var v = kbdIn.value;
+  for(var i=0;i<v.length;i++) send({type:"key_press", key:v[i]});
+  kbdIn.value = "";
+});
+kbdIn.addEventListener("keydown", function(e){
+  if(!connected) return;
+  if(e.key==="Backspace"){ e.preventDefault(); send({type:"key_press",key:"backspace"}); }
+  else if(e.key==="Enter"){ e.preventDefault(); send({type:"key_press",key:"enter"}); }
+});
+
+/* ---- panel / UI ---- */
+function togglePanel(){
+  pOpen = !pOpen;
+  panel.classList.toggle("open", pOpen);
+  panelBg.classList.toggle("on", pOpen);
+  fab.classList.toggle("open", pOpen);
+}
+
+fab.addEventListener("click", togglePanel);
+panelBg.addEventListener("click", togglePanel);
+
+function setMode(m){
+  mode = m;
+  btnTP.classList.toggle("on", m==="trackpad");
+  btnDir.classList.toggle("on", m==="direct");
+  if(m==="trackpad"){ vx=0.5; vy=0.5; updateVC(); send({type:"mouse_move",x:vx,y:vy}); }
+  else { vcursor.classList.remove("on"); }
+}
+
+btnTP.addEventListener("click",  function(){ setMode("trackpad"); });
+btnDir.addEventListener("click", function(){ setMode("direct"); });
+
+monSel.addEventListener("change", function(){
+  send({type:"set_monitor", index: parseInt(monSel.value)});
+});
+
+qSlider.addEventListener("input", function(){ qVal.textContent = qSlider.value; });
+
+btnKbd.addEventListener("click", function(){ kbdIn.focus(); kbdIn.click(); });
+btnFs.addEventListener("click", function(){
+  if(!document.fullscreenElement) document.documentElement.requestFullscreen().catch(function(){});
+  else document.exitFullscreen().catch(function(){});
+});
+btnRot.addEventListener("click", function(){
+  if(screen.orientation && screen.orientation.lock) screen.orientation.lock("landscape").catch(function(){});
+});
+btnDc.addEventListener("click", function(){
+  userDC = true; if(ws) ws.close();
+  showOV("Disconnected","You closed the connection. Reload to reconnect.",false);
+  togglePanel();
+});
+zoomBadge.addEventListener("click", resetZoom);
+
+/* ---- init ---- */
+setMode(mode);
+connectWS();
+
 })();
 </script>
 </body>

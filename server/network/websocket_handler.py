@@ -161,6 +161,24 @@ class WebSocketHandler:
                 await ws.send_json({"type": "pong", "timestamp": time.time()})
             return
 
+        if msg_type == "get_monitors":
+            ws = self._active_ws.get(session_id)
+            if ws and not ws.closed:
+                await ws.send_json(self._monitors_payload())
+            return
+
+        if msg_type == "set_monitor":
+            idx = msg.get("index", 1)
+            self._screen.monitor_index = idx
+            payload = {"type": "monitor_changed", "index": self._screen.monitor_index}
+            for sid, w in list(self._active_ws.items()):
+                if not w.closed:
+                    try:
+                        await w.send_json(payload)
+                    except Exception:
+                        pass
+            return
+
         if self._input_mode == "view":
             return
 
@@ -200,6 +218,17 @@ class WebSocketHandler:
             self._frames_sent = 0
             self._bytes_sent = 0
             self._last_stats_time = now
+
+    def _monitors_payload(self) -> dict:
+        mons = self._screen.list_monitors()
+        return {
+            "type": "monitors",
+            "list": [
+                {"index": i + 1, "width": m["width"], "height": m["height"]}
+                for i, m in enumerate(mons)
+            ],
+            "active": self._screen.monitor_index,
+        }
 
     async def disconnect_all(self, permanent: bool = False) -> None:
         if permanent:
