@@ -1,0 +1,766 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>LAN Remote Desktop</title>
+<style>
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+  :root {
+    --bg: #0f0f13;
+    --surface: #1a1a24;
+    --border: #2a2a3a;
+    --text: #e0e0e8;
+    --text-dim: #8888a0;
+    --accent: #6c8cff;
+    --danger: #ff4466;
+    --success: #44cc88;
+    --warn: #ffaa33;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    overflow: hidden;
+    height: 100dvh;
+    width: 100vw;
+    display: flex;
+    flex-direction: column;
+    touch-action: none;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  #toolbar {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    z-index: 100;
+    flex-shrink: 0;
+  }
+
+  #toolbar button {
+    background: var(--border);
+    color: var(--text);
+    border: none;
+    border-radius: 6px;
+    padding: 7px 12px;
+    font-size: 13px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  #toolbar button:active { background: var(--accent); }
+  #toolbar button.active { background: var(--accent); }
+  #toolbar .spacer { flex: 1; }
+
+  #toolbar .status {
+    font-size: 12px;
+    color: var(--text-dim);
+    padding: 0 6px;
+  }
+
+  #toolbar .status.connected { color: var(--success); }
+  #toolbar .status.error { color: var(--danger); }
+
+  #quality-group {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  #quality-group input[type="range"] {
+    width: 50px;
+    accent-color: var(--accent);
+  }
+
+  #quality-group span {
+    font-size: 11px;
+    color: var(--text-dim);
+    min-width: 22px;
+    text-align: center;
+  }
+
+  #canvas-wrap {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    position: relative;
+    background: #000;
+  }
+
+  #screen {
+    display: block;
+    max-width: 100%;
+    max-height: 100%;
+    touch-action: none;
+    -webkit-touch-callout: none;
+    transform-origin: 0 0;
+    will-change: transform;
+  }
+
+  #overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0,0,0,0.88);
+    z-index: 200;
+    flex-direction: column;
+    gap: 12px;
+    padding: 20px;
+    text-align: center;
+  }
+
+  #overlay.hidden { display: none; }
+
+  #overlay .msg {
+    font-size: 18px;
+    font-weight: 600;
+  }
+
+  #overlay .sub {
+    font-size: 13px;
+    color: var(--text-dim);
+    max-width: 340px;
+    line-height: 1.5;
+  }
+
+  .spinner {
+    width: 32px; height: 32px;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  #kbd-input {
+    position: absolute;
+    left: -9999px;
+    top: -9999px;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+  }
+
+  #touch-cursor {
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    border: 2px solid rgba(108, 140, 255, 0.7);
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 50;
+    display: none;
+    transform: translate(-50%, -50%);
+    transition: opacity 0.2s;
+  }
+
+  #touch-cursor.active {
+    display: block;
+    animation: cursor-tap 0.3s ease-out;
+  }
+
+  @keyframes cursor-tap {
+    0% { transform: translate(-50%, -50%) scale(1.5); opacity: 0.4; }
+    100% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
+  }
+</style>
+</head>
+<body>
+  <div id="toolbar">
+    <span class="status" id="status-indicator">Connecting...</span>
+    <span class="spacer"></span>
+    <div id="quality-group">
+      <span>Q:</span>
+      <input type="range" id="quality-slider" min="10" max="100" step="5" value="50">
+      <span id="quality-val">50</span>
+    </div>
+    <button id="btn-zoom" title="Toggle zoom mode">ZM</button>
+    <button id="btn-kbd" title="Toggle keyboard">KB</button>
+    <button id="btn-fs" title="Fullscreen">FS</button>
+    <button id="btn-landscape" title="Lock landscape">LK</button>
+    <button id="btn-disconnect" title="Disconnect">DC</button>
+  </div>
+
+  <div id="canvas-wrap">
+    <canvas id="screen"></canvas>
+    <div id="touch-cursor"></div>
+    <div id="overlay">
+      <div class="spinner" id="overlay-spinner"></div>
+      <div class="msg" id="overlay-msg">Connecting...</div>
+      <div class="sub" id="overlay-sub">Establishing secure connection</div>
+    </div>
+  </div>
+
+  <input id="kbd-input" type="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+
+<script>
+(function() {
+  "use strict";
+
+  var canvas = document.getElementById("screen");
+  var ctx = canvas.getContext("2d");
+  var overlay = document.getElementById("overlay");
+  var overlayMsg = document.getElementById("overlay-msg");
+  var overlaySub = document.getElementById("overlay-sub");
+  var overlaySpinner = document.getElementById("overlay-spinner");
+  var statusEl = document.getElementById("status-indicator");
+  var qualitySlider = document.getElementById("quality-slider");
+  var qualityVal = document.getElementById("quality-val");
+  var kbdInput = document.getElementById("kbd-input");
+  var touchCursor = document.getElementById("touch-cursor");
+
+  var params = new URLSearchParams(window.location.search);
+  var token = params.get("token") || "";
+
+  var btnZoom = document.getElementById("btn-zoom");
+  var canvasWrap = document.getElementById("canvas-wrap");
+
+  var ws = null;
+  var reconnectAttempts = 0;
+  var MAX_RECONNECT = 5;
+  var connected = false;
+  var serverKicked = false;
+  var userDisconnected = false;
+
+  var zoomMode = false;
+  var zoomScale = 1;
+  var zoomX = 0;
+  var zoomY = 0;
+
+  /* ---- WebSocket ---- */
+
+  function getWSUrl() {
+    return "wss://" + window.location.host + "/ws?token=" + encodeURIComponent(token);
+  }
+
+  function connect() {
+    if (serverKicked || userDisconnected) return;
+
+    showOverlay("Connecting...", "Establishing secure connection", true);
+    try {
+      ws = new WebSocket(getWSUrl());
+    } catch(e) {
+      scheduleReconnect();
+      return;
+    }
+    ws.binaryType = "arraybuffer";
+
+    ws.onopen = function() {
+      connected = true;
+      reconnectAttempts = 0;
+      hideOverlay();
+      setStatus("Connected", "connected");
+      startPing();
+    };
+
+    ws.onclose = function(ev) {
+      connected = false;
+      stopPing();
+
+      if (ev.code === 4001) {
+        serverKicked = true;
+        setStatus("Disconnected by server", "error");
+        showOverlay("Disconnected by server", "The server has ended the session. To reconnect, ask the server operator to allow connections and scan the QR code again.", false);
+        return;
+      }
+
+      if (userDisconnected) {
+        setStatus("Disconnected", "error");
+        showOverlay("Disconnected", "You closed the connection.", false);
+        return;
+      }
+
+      setStatus("Disconnected", "error");
+      scheduleReconnect();
+    };
+
+    ws.onerror = function() {
+      connected = false;
+      stopPing();
+    };
+
+    ws.onmessage = function(ev) {
+      if (ev.data instanceof ArrayBuffer) {
+        handleFrame(ev.data);
+      }
+    };
+  }
+
+  function scheduleReconnect() {
+    if (serverKicked || userDisconnected) return;
+    if (reconnectAttempts >= MAX_RECONNECT) {
+      showOverlay("Connection lost", "Could not reconnect after " + MAX_RECONNECT + " attempts. Reload the page to try again.", false);
+      return;
+    }
+    reconnectAttempts++;
+    var delay = Math.pow(2, reconnectAttempts - 1) * 1000;
+    showOverlay("Reconnecting...", "Attempt " + reconnectAttempts + " of " + MAX_RECONNECT + " in " + (delay/1000) + "s", true);
+    setTimeout(connect, delay);
+  }
+
+  function send(obj) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify(obj));
+    }
+  }
+
+  var pingInterval = null;
+  function startPing() {
+    stopPing();
+    pingInterval = setInterval(function() { send({type: "ping"}); }, 5000);
+  }
+  function stopPing() {
+    if (pingInterval) { clearInterval(pingInterval); pingInterval = null; }
+  }
+
+  /* ---- Frame rendering ---- */
+
+  function handleFrame(buf) {
+    var view = new DataView(buf);
+    if (view.getUint8(0) !== 0x01) return;
+    var w = view.getUint32(1, false);
+    var h = view.getUint32(5, false);
+    var jpegData = buf.slice(9);
+
+    var blob = new Blob([jpegData], {type: "image/jpeg"});
+    createImageBitmap(blob).then(function(bmp) {
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      ctx.drawImage(bmp, 0, 0);
+      bmp.close();
+    });
+  }
+
+  /* ---- Coordinate helpers ---- */
+
+  function relCoords(clientX, clientY) {
+    var rect = canvas.getBoundingClientRect();
+    var x = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    var y = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+    return {x: x, y: y};
+  }
+
+  function showTouchFeedback(clientX, clientY) {
+    touchCursor.style.left = clientX + "px";
+    touchCursor.style.top = clientY + "px";
+    touchCursor.classList.remove("active");
+    void touchCursor.offsetWidth;
+    touchCursor.classList.add("active");
+    clearTimeout(touchCursor._hideTimer);
+    touchCursor._hideTimer = setTimeout(function() {
+      touchCursor.classList.remove("active");
+    }, 400);
+  }
+
+  /* ---- Mouse events (desktop browser) ---- */
+
+  canvas.addEventListener("mousemove", function(e) {
+    if (!connected) return;
+    var c = relCoords(e.clientX, e.clientY);
+    send({type: "mouse_move", x: c.x, y: c.y});
+  });
+
+  canvas.addEventListener("mousedown", function(e) {
+    e.preventDefault();
+    if (!connected) return;
+    var c = relCoords(e.clientX, e.clientY);
+    var btn = e.button === 2 ? "right" : e.button === 1 ? "middle" : "left";
+    send({type: "mouse_down", x: c.x, y: c.y, button: btn});
+  });
+
+  canvas.addEventListener("mouseup", function(e) {
+    e.preventDefault();
+    if (!connected) return;
+    var c = relCoords(e.clientX, e.clientY);
+    var btn = e.button === 2 ? "right" : e.button === 1 ? "middle" : "left";
+    send({type: "mouse_up", x: c.x, y: c.y, button: btn});
+  });
+
+  canvas.addEventListener("contextmenu", function(e) { e.preventDefault(); });
+
+  canvas.addEventListener("wheel", function(e) {
+    e.preventDefault();
+    if (!connected) return;
+    var c = relCoords(e.clientX, e.clientY);
+    var dy = Math.sign(e.deltaY) * -3;
+    var dx = Math.sign(e.deltaX) * -3;
+    send({type: "mouse_scroll", x: c.x, y: c.y, dx: dx, dy: dy});
+  }, {passive: false});
+
+  /* ---- Touch events (mobile) ---- */
+
+  var touchState = {
+    startX: 0, startY: 0,
+    lastX: 0, lastY: 0,
+    startTime: 0,
+    longPressTimer: null,
+    longPressFired: false,
+    isDragging: false,
+    lastTapTime: 0,
+    lastTapX: 0, lastTapY: 0,
+    initialDistance: 0
+  };
+
+  function clearLongPress() {
+    if (touchState.longPressTimer) {
+      clearTimeout(touchState.longPressTimer);
+      touchState.longPressTimer = null;
+    }
+  }
+
+  /* ---- Zoom helpers ---- */
+
+  function applyZoom() {
+    canvas.style.transform = "translate(" + zoomX + "px," + zoomY + "px) scale(" + zoomScale + ")";
+  }
+
+  function resetZoom() {
+    zoomScale = 1; zoomX = 0; zoomY = 0;
+    applyZoom();
+  }
+
+  var zoomPinchDist = 0;
+  var zoomPinchScale = 1;
+  var zoomPanStartX = 0;
+  var zoomPanStartY = 0;
+  var zoomPanBaseX = 0;
+  var zoomPanBaseY = 0;
+
+  /* ---- Touch start ---- */
+
+  canvas.addEventListener("touchstart", function(e) {
+    e.preventDefault();
+    if (!connected) return;
+    var touches = e.touches;
+
+    if (zoomMode) {
+      if (touches.length === 2) {
+        var dx = touches[1].clientX - touches[0].clientX;
+        var dy = touches[1].clientY - touches[0].clientY;
+        zoomPinchDist = Math.sqrt(dx*dx + dy*dy);
+        zoomPinchScale = zoomScale;
+      } else if (touches.length === 1) {
+        zoomPanStartX = touches[0].clientX;
+        zoomPanStartY = touches[0].clientY;
+        zoomPanBaseX = zoomX;
+        zoomPanBaseY = zoomY;
+        touchState.startTime = Date.now();
+      }
+      return;
+    }
+
+    if (touches.length === 3) {
+      clearLongPress();
+      var c = relCoords(touches[1].clientX, touches[1].clientY);
+      send({type: "mouse_move", x: c.x, y: c.y});
+      send({type: "mouse_click", x: c.x, y: c.y, button: "middle"});
+      return;
+    }
+
+    if (touches.length === 2) {
+      clearLongPress();
+      var tdx = touches[1].clientX - touches[0].clientX;
+      var tdy = touches[1].clientY - touches[0].clientY;
+      touchState.initialDistance = Math.sqrt(tdx*tdx + tdy*tdy);
+      return;
+    }
+
+    var t = touches[0];
+    touchState.startX = t.clientX;
+    touchState.startY = t.clientY;
+    touchState.lastX = t.clientX;
+    touchState.lastY = t.clientY;
+    touchState.startTime = Date.now();
+    touchState.isDragging = false;
+    touchState.longPressFired = false;
+
+    var lpc = relCoords(t.clientX, t.clientY);
+    touchState.longPressTimer = setTimeout(function() {
+      touchState.longPressFired = true;
+      send({type: "mouse_move", x: lpc.x, y: lpc.y});
+      send({type: "mouse_click", x: lpc.x, y: lpc.y, button: "right"});
+      showTouchFeedback(t.clientX, t.clientY);
+      touchState.longPressTimer = null;
+    }, 500);
+  }, {passive: false});
+
+  /* ---- Touch move ---- */
+
+  canvas.addEventListener("touchmove", function(e) {
+    e.preventDefault();
+    if (!connected) return;
+    var touches = e.touches;
+
+    if (zoomMode) {
+      if (touches.length === 2) {
+        var dx = touches[1].clientX - touches[0].clientX;
+        var dy = touches[1].clientY - touches[0].clientY;
+        var dist = Math.sqrt(dx*dx + dy*dy);
+        if (zoomPinchDist > 0) {
+          zoomScale = Math.max(1, Math.min(8, zoomPinchScale * (dist / zoomPinchDist)));
+          applyZoom();
+        }
+      } else if (touches.length === 1 && zoomScale > 1) {
+        zoomX = zoomPanBaseX + (touches[0].clientX - zoomPanStartX);
+        zoomY = zoomPanBaseY + (touches[0].clientY - zoomPanStartY);
+        applyZoom();
+      }
+      return;
+    }
+
+    if (touches.length === 2) {
+      clearLongPress();
+      var tdx = touches[1].clientX - touches[0].clientX;
+      var tdy = touches[1].clientY - touches[0].clientY;
+      var dist2 = Math.sqrt(tdx*tdx + tdy*tdy);
+      var delta = dist2 - touchState.initialDistance;
+      if (Math.abs(delta) > 10) {
+        var midX = (touches[0].clientX + touches[1].clientX) / 2;
+        var midY = (touches[0].clientY + touches[1].clientY) / 2;
+        var sc = relCoords(midX, midY);
+        var scrollAmt = delta > 0 ? 3 : -3;
+        send({type: "mouse_scroll", x: sc.x, y: sc.y, dx: 0, dy: scrollAmt});
+        touchState.initialDistance = dist2;
+      }
+      return;
+    }
+
+    if (touches.length !== 1) return;
+
+    var t = touches[0];
+    touchState.lastX = t.clientX;
+    touchState.lastY = t.clientY;
+
+    var moveThreshold = 8;
+    var moved = Math.abs(t.clientX - touchState.startX) + Math.abs(t.clientY - touchState.startY);
+
+    if (moved > moveThreshold) {
+      clearLongPress();
+      var c = relCoords(t.clientX, t.clientY);
+
+      if (!touchState.isDragging) {
+        touchState.isDragging = true;
+        send({type: "mouse_move", x: c.x, y: c.y});
+        send({type: "mouse_down", x: c.x, y: c.y, button: "left"});
+      } else {
+        send({type: "mouse_move", x: c.x, y: c.y});
+      }
+    }
+  }, {passive: false});
+
+  /* ---- Touch end ---- */
+
+  canvas.addEventListener("touchend", function(e) {
+    e.preventDefault();
+    if (!connected) return;
+
+    if (zoomMode) {
+      if (e.touches.length === 0) {
+        var elapsed = Date.now() - touchState.startTime;
+        if (elapsed < 300) {
+          var tapDist = Math.abs(e.changedTouches[0].clientX - zoomPanStartX) +
+                        Math.abs(e.changedTouches[0].clientY - zoomPanStartY);
+          if (tapDist < 20 && touchState.lastTapTime && Date.now() - touchState.lastTapTime < 300) {
+            resetZoom();
+            touchState.lastTapTime = 0;
+            return;
+          }
+          touchState.lastTapTime = Date.now();
+        }
+      }
+      return;
+    }
+
+    clearLongPress();
+
+    if (touchState.isDragging) {
+      var dc = relCoords(touchState.lastX, touchState.lastY);
+      send({type: "mouse_move", x: dc.x, y: dc.y});
+      send({type: "mouse_up", x: dc.x, y: dc.y, button: "left"});
+      touchState.isDragging = false;
+      return;
+    }
+
+    if (touchState.longPressFired) {
+      touchState.longPressFired = false;
+      return;
+    }
+
+    var elapsed2 = Date.now() - touchState.startTime;
+    if (elapsed2 < 400 && e.touches.length === 0 && e.changedTouches.length > 0) {
+      var t = e.changedTouches[0];
+      var c = relCoords(t.clientX, t.clientY);
+      var now = Date.now();
+
+      showTouchFeedback(t.clientX, t.clientY);
+
+      var tapDist2 = Math.abs(t.clientX - touchState.lastTapX) + Math.abs(t.clientY - touchState.lastTapY);
+      if (now - touchState.lastTapTime < 300 && tapDist2 < 40) {
+        send({type: "mouse_move", x: c.x, y: c.y});
+        send({type: "mouse_click", x: c.x, y: c.y, button: "left"});
+        send({type: "mouse_click", x: c.x, y: c.y, button: "left"});
+        touchState.lastTapTime = 0;
+      } else {
+        send({type: "mouse_move", x: c.x, y: c.y});
+        send({type: "mouse_click", x: c.x, y: c.y, button: "left"});
+        touchState.lastTapTime = now;
+        touchState.lastTapX = t.clientX;
+        touchState.lastTapY = t.clientY;
+      }
+    }
+  }, {passive: false});
+
+  canvas.addEventListener("touchcancel", function(e) {
+    if (zoomMode) return;
+    clearLongPress();
+    if (touchState.isDragging) {
+      var c = relCoords(touchState.lastX, touchState.lastY);
+      send({type: "mouse_up", x: c.x, y: c.y, button: "left"});
+      touchState.isDragging = false;
+    }
+  }, {passive: false});
+
+  /* ---- Keyboard ---- */
+
+  var KEY_MAP = {
+    "Enter": "enter", "Tab": "tab", "Backspace": "backspace",
+    "Delete": "delete", "Escape": "escape",
+    "ArrowUp": "up", "ArrowDown": "down", "ArrowLeft": "left", "ArrowRight": "right",
+    "Home": "home", "End": "end", "PageUp": "pageup", "PageDown": "pagedown",
+    " ": "space", "Insert": "insert", "PrintScreen": "printscreen",
+    "Control": "ctrl", "Alt": "alt", "Shift": "shift", "Meta": "meta",
+  };
+
+  for (var i = 1; i <= 12; i++) KEY_MAP["F" + i] = "f" + i;
+
+  function mapKey(e) {
+    if (KEY_MAP[e.key]) return KEY_MAP[e.key];
+    if (e.key.length === 1) return e.key;
+    return null;
+  }
+
+  document.addEventListener("keydown", function(e) {
+    if (!connected) return;
+    if (e.target === kbdInput && e.key !== "Backspace" && e.key !== "Enter") return;
+    e.preventDefault();
+
+    var modifiers = [];
+    if (e.ctrlKey) modifiers.push("ctrl");
+    if (e.altKey) modifiers.push("alt");
+    if (e.shiftKey) modifiers.push("shift");
+    if (e.metaKey) modifiers.push("meta");
+
+    var key = mapKey(e);
+    if (!key) return;
+    if (["ctrl","alt","shift","meta"].indexOf(key) >= 0) return;
+
+    if (modifiers.length > 0) {
+      send({type: "key_combo", keys: modifiers.concat([key])});
+    } else {
+      send({type: "key_press", key: key});
+    }
+  });
+
+  kbdInput.addEventListener("input", function() {
+    if (!connected) return;
+    var val = kbdInput.value;
+    if (val.length > 0) {
+      for (var ci = 0; ci < val.length; ci++) {
+        send({type: "key_press", key: val[ci]});
+      }
+    }
+    kbdInput.value = "";
+  });
+
+  kbdInput.addEventListener("keydown", function(e) {
+    if (!connected) return;
+    if (e.key === "Backspace") {
+      e.preventDefault();
+      send({type: "key_press", key: "backspace"});
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      send({type: "key_press", key: "enter"});
+    }
+  });
+
+  /* ---- Toolbar actions ---- */
+
+  btnZoom.addEventListener("click", function() {
+    zoomMode = !zoomMode;
+    btnZoom.classList.toggle("active", zoomMode);
+    if (!zoomMode) resetZoom();
+  });
+
+  document.getElementById("btn-kbd").addEventListener("click", function(e) {
+    e.stopPropagation();
+    kbdInput.focus();
+    kbdInput.click();
+  });
+
+  document.getElementById("btn-fs").addEventListener("click", function() {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen().catch(function(){});
+    } else {
+      document.exitFullscreen().catch(function(){});
+    }
+  });
+
+  document.getElementById("btn-landscape").addEventListener("click", function() {
+    if (screen.orientation && screen.orientation.lock) {
+      screen.orientation.lock("landscape").catch(function(){});
+    }
+  });
+
+  document.getElementById("btn-disconnect").addEventListener("click", function() {
+    userDisconnected = true;
+    if (ws) ws.close();
+    showOverlay("Disconnected", "You closed the connection. Reload the page to reconnect.", false);
+  });
+
+  qualitySlider.addEventListener("input", function() {
+    qualityVal.textContent = qualitySlider.value;
+  });
+
+  /* ---- Overlay helpers ---- */
+
+  function showOverlay(msg, sub, showSpinner) {
+    overlayMsg.textContent = msg;
+    overlaySub.textContent = sub || "";
+    overlaySpinner.style.display = showSpinner ? "block" : "none";
+    overlay.classList.remove("hidden");
+  }
+
+  function hideOverlay() {
+    overlay.classList.add("hidden");
+  }
+
+  function setStatus(text, cls) {
+    statusEl.textContent = text;
+    statusEl.className = "status " + (cls || "");
+  }
+
+  /* ---- Init ---- */
+
+  connect();
+})();
+</script>
+</body>
+</html>
